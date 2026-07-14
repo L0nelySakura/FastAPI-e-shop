@@ -6,7 +6,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     ports:
-      - "5432:5432"
+      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -40,6 +40,36 @@ services:
       timeout: 10s
       retries: 10
 
+  tests:
+    # Запускает pytest ДО старта app/воркеров. Если хоть один тест упадёт —
+    # процесс завершится с ненулевым кодом, и Docker Compose НЕ запустит
+    # app (см. условие "service_completed_successfully" у app ниже).
+    #
+    # ВАЖНО: этот сервис НЕ использует postgres-сервис из этого же стека.
+    # Вместо этого он через смонтированный docker.sock поднимает СЕБЕ
+    # СОБСТВЕННЫЙ, полностью изолированный, одноразовый Postgres-контейнер
+    # (testcontainers, "sibling container" паттерн) — и уничтожает его
+    # сразу после прогона. Это гарантирует чистую БД КАЖДЫЙ раз, вне
+    # зависимости от того, что лежит в volume "postgres_data" от прошлых
+    # запусков — раньше именно рассинхронизация с состоянием общего volume
+    # (init-скрипт срабатывает только на пустом volume) была источником
+    # нестабильных падений. Теперь tests и postgres вообще не связаны.
+    build: .
+    env_file: .env
+    environment:
+      # Ryuk — служебный sidecar-контейнер testcontainers для автоочистки
+      # "осиротевших" контейнеров при аварийном завершении процесса. На
+      # Windows + Docker Desktop иногда возникают проблемы с его сетевым
+      # обнаружением через WSL2. Раз наш тестовый контейнер и так живёт
+      # ровно один прогон pytest и сам себя останавливает в teardown —
+      # отключаем Ryuk как лишнюю точку отказа, а не как постоянную практику.
+      TESTCONTAINERS_RYUK_DISABLED: "true"
+    volumes:
+      # Даёт testcontainers внутри контейнера доступ к Docker-демону ХОСТА,
+      # чтобы он мог поднять соседний (sibling) контейнер с тестовым Postgres.
+      - /var/run/docker.sock:/var/run/docker.sock
+    command: [ "pytest", "-v" ]
+
   app:
     build: .
     env_file: .env
@@ -50,6 +80,8 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      tests:
+        condition: service_completed_successfully
 
   warehouse_worker:
     build: .
@@ -60,6 +92,8 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      tests:
+        condition: service_completed_successfully
       app:
         condition: service_started
 
@@ -72,6 +106,8 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      tests:
+        condition: service_completed_successfully
       app:
         condition: service_started
 
