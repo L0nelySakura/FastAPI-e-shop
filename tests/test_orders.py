@@ -127,3 +127,50 @@ async def test_create_order_rejects_zero_quantity(client, db_session):
     )
 
     assert response.status_code == 422  # Pydantic Field(gt=0) отсекает это до бизнес-логики
+
+
+async def test_get_order_returns_order_with_items(client, db_session):
+    user = await _create_user(db_session)
+    item = await _create_item(db_session, price=12.5)
+    await db_session.commit()
+
+    created = await client.post(
+        "/orders",
+        json={"user_id": user.id, "items": [{"item_id": item.id, "quantity": 2}]},
+    )
+    order_id = created.json()["id"]
+
+    response = await client.get(f"/orders/{order_id}")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["id"] == order_id
+    assert data["user_id"] == user.id
+    assert data["status"] == "pending"
+    assert data["total"] == 25.0
+    assert data["items"] == [
+        {"item_id": item.id, "quantity": 2, "price_at_purchase": 12.5}
+    ]
+
+
+async def test_get_nonexistent_order_returns_404(client):
+    response = await client.get("/orders/999999")
+    assert response.status_code == 404
+
+
+async def test_total_is_exact_with_decimal_prices(client, db_session):
+    """
+    19.99 * 3 = 59.97 ровно. На float было бы 59.970000000000006 — тест
+    стережёт, что расчёт идёт в Decimal, а не во float.
+    """
+    user = await _create_user(db_session)
+    item = await _create_item(db_session, price=19.99)
+    await db_session.commit()
+
+    response = await client.post(
+        "/orders",
+        json={"user_id": user.id, "items": [{"item_id": item.id, "quantity": 3}]},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["total"] == 59.97
