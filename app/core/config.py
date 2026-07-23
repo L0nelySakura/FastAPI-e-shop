@@ -1,20 +1,23 @@
+from pydantic import Field, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    """
-    Конфигурация приложения. Значения подтягиваются из переменных окружения
-    (или из .env файла при локальном запуске без docker).
 
-    Если обязательное поле (без значения по умолчанию) отсутствует в окружении —
-    приложение упадёт при старте с понятной ошибкой, а не тихо продолжит
-    работу с None где-то в глубине кода.
-    """
-
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
 
     # --- Database ---
-    database_url: str
+    postgres_user: str
+    postgres_password: str
+    postgres_db: str
+    postgres_host: str = "postgres"
+    postgres_port: int = 5432
+
+    database_url_override: str | None = Field(
+        default=None, validation_alias="DATABASE_URL"
+    )
 
     # --- Kafka ---
     kafka_bootstrap_servers: str
@@ -24,6 +27,23 @@ class Settings(BaseSettings):
     # --- App ---
     app_env: str = "local"
     debug: bool = False
+    sql_echo: bool = False
+
+    # --- Retention (чистка вспомогательных таблиц) ---
+    # Сколько держать записи об обработанных событиях (защита от повторов при
+    # at-least-once). Должно с запасом покрывать окно возможной переотправки.
+    processed_events_retention_days: int = 7
+    outbox_retention_days: int = 1
+
+    @computed_field
+    @property
+    def database_url(self) -> str:
+        if self.database_url_override:
+            return self.database_url_override
+        return (
+            f"postgresql+asyncpg://{self.postgres_user}:{self.postgres_password}"
+            f"@{self.postgres_host}:{self.postgres_port}/{self.postgres_db}"
+        )
 
 
 settings = Settings()

@@ -28,8 +28,6 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: "CONTROLLER"
       KAFKA_CONTROLLER_QUORUM_VOTERS: "1@kafka:9093"
       KAFKA_INTER_BROKER_LISTENER_NAME: "PLAINTEXT"
-      # Для одного нода реплика-фактор ставим 1 — иначе брокер будет ждать
-      # несуществующие реплики для внутренних топиков и не сможет стартовать.
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
@@ -41,32 +39,11 @@ services:
       retries: 10
 
   tests:
-    # Запускает pytest ДО старта app/воркеров. Если хоть один тест упадёт —
-    # процесс завершится с ненулевым кодом, и Docker Compose НЕ запустит
-    # app (см. условие "service_completed_successfully" у app ниже).
-    #
-    # ВАЖНО: этот сервис НЕ использует postgres-сервис из этого же стека.
-    # Вместо этого он через смонтированный docker.sock поднимает СЕБЕ
-    # СОБСТВЕННЫЙ, полностью изолированный, одноразовый Postgres-контейнер
-    # (testcontainers, "sibling container" паттерн) — и уничтожает его
-    # сразу после прогона. Это гарантирует чистую БД КАЖДЫЙ раз, вне
-    # зависимости от того, что лежит в volume "postgres_data" от прошлых
-    # запусков — раньше именно рассинхронизация с состоянием общего volume
-    # (init-скрипт срабатывает только на пустом volume) была источником
-    # нестабильных падений. Теперь tests и postgres вообще не связаны.
     build: .
     env_file: .env
     environment:
-      # Ryuk — служебный sidecar-контейнер testcontainers для автоочистки
-      # "осиротевших" контейнеров при аварийном завершении процесса. На
-      # Windows + Docker Desktop иногда возникают проблемы с его сетевым
-      # обнаружением через WSL2. Раз наш тестовый контейнер и так живёт
-      # ровно один прогон pytest и сам себя останавливает в teardown —
-      # отключаем Ryuk как лишнюю точку отказа, а не как постоянную практику.
       TESTCONTAINERS_RYUK_DISABLED: "true"
     volumes:
-      # Даёт testcontainers внутри контейнера доступ к Docker-демону ХОСТА,
-      # чтобы он мог поднять соседний (sibling) контейнер с тестовым Postgres.
       - /var/run/docker.sock:/var/run/docker.sock
     command: [ "pytest", "-v" ]
 
@@ -105,6 +82,32 @@ services:
       postgres:
         condition: service_healthy
       kafka:
+        condition: service_healthy
+      tests:
+        condition: service_completed_successfully
+      app:
+        condition: service_started
+
+  outbox_relay:
+    build: .
+    env_file: .env
+    command: ["python", "-m", "app.workers.outbox_relay"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      tests:
+        condition: service_completed_successfully
+      app:
+        condition: service_started
+
+  cleanup_worker:
+    build: .
+    env_file: .env
+    command: ["python", "-m", "app.workers.cleanup_worker"]
+    depends_on:
+      postgres:
         condition: service_healthy
       tests:
         condition: service_completed_successfully

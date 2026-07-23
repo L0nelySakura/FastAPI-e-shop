@@ -1,8 +1,4 @@
-"""
-Единое место, где перечислены все топики системы — чтобы не разбрасывать
-строковые литералы "order.created" по всему коду и не опечататься в одном
-из мест.
-"""
+from app.core.config import settings
 
-TOPIC_ORDER_CREATED = "order.created"
-TOPIC_ORDER_PROCESSED = "order.processed"
+TOPIC_ORDER_CREATED = settings.kafka_topic_order_created
+TOPIC_ORDER_PROCESSED = settings.kafka_topic_order_processed

@@ -9,9 +9,9 @@ from app.db.base import Base
 
 
 class OrderStatus(str, enum.Enum):
-    PENDING = "pending"      # заказ создан, ждём обработки складом
-    PROCESSED = "processed"  # склад подтвердил, товар зарезервирован
-    FAILED = "failed"        # не хватило товара на складе
+    PENDING = "pending"
+    PROCESSED = "processed"
+    FAILED = "failed"
 
 
 class Order(Base):
@@ -32,12 +32,6 @@ class Order(Base):
 
 
 class OrderItem(Base):
-    """
-    Промежуточная сущность заказ<->товар. Не просто связь many-to-many,
-    а отдельная таблица — потому что нужно хранить quantity и цену НА МОМЕНТ
-    покупки (item.price может измениться в будущем, а история заказа должна
-    остаться неизменной).
-    """
     __tablename__ = "order_items"
 
     id: Mapped[int] = mapped_column(primary_key=True)

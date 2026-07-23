@@ -1,15 +1,19 @@
-from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import User
 from app.schemas.user import UserCreate
-from app.services.exceptions import NotFoundError
+from app.services.exceptions import ConflictError, NotFoundError
 
 
 async def create_user(db: AsyncSession, data: UserCreate) -> User:
     user = User(email=data.email, name=data.name)
     db.add(user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise ConflictError(f"User with email {data.email} already exists")
     await db.refresh(user)
     return user
 

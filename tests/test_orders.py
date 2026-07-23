@@ -1,11 +1,14 @@
-import pytest
+import json
+from uuid import uuid4
+
+from sqlalchemy import func, select
 
 from app.events.topics import TOPIC_ORDER_CREATED
-from app.models import Item, User
+from app.models import Item, OutboxMessage, User
 
 
 async def _create_user(db_session) -> User:
-    user = User(email="ivan@test.com", name="Ivan")
+    user = User(email=f"ivan-{uuid4()}@test.com", name="Ivan")
     db_session.add(user)
     await db_session.flush()
     return user
@@ -18,7 +21,13 @@ async def _create_item(db_session, price: float, stock: int = 100) -> Item:
     return item
 
 
-async def test_create_order_computes_total_on_server(client, db_session, mock_event_bus):
+async def _outbox_count(db_session, topic: str) -> int:
+    return await db_session.scalar(
+        select(func.count()).select_from(OutboxMessage).where(OutboxMessage.topic == topic)
+    )
+
+
+async def test_create_order_computes_total_on_server(client, db_session):
     user = await _create_user(db_session)
     item = await _create_item(db_session, price=25.5)
     await db_session.commit()
@@ -35,12 +44,11 @@ async def test_create_order_computes_total_on_server(client, db_session, mock_ev
     assert data["status"] == "pending"
 
 
-async def test_create_order_ignores_client_supplied_price(client, db_session, mock_event_bus):
+async def test_create_order_ignores_client_supplied_price(client, db_session):
     """
     Клиент физически не может прислать цену — в схеме OrderItemCreate её нет,
     поэтому даже если бы кто-то попытался подсунуть лишнее поле "price"
-    в JSON, Pydantic его просто проигнорирует (лишние поля по умолчанию
-    отбрасываются), а total всё равно посчитается из БД.
+    в JSON, Pydantic его просто проигнорирует, а total посчитается из БД.
     """
     user = await _create_user(db_session)
     item = await _create_item(db_session, price=10.0)
@@ -58,7 +66,8 @@ async def test_create_order_ignores_client_supplied_price(client, db_session, mo
     assert response.json()["total"] == 20.0  # не 0.02 — подделка не сработала
 
 
-async def test_create_order_publishes_event(client, db_session, mock_event_bus):
+async def test_create_order_writes_event_to_outbox(client, db_session):
+    """Событие пишется в outbox в той же транзакции, что и заказ (без прямой Kafka)."""
     user = await _create_user(db_session)
     item = await _create_item(db_session, price=15.0)
     await db_session.commit()
@@ -67,18 +76,20 @@ async def test_create_order_publishes_event(client, db_session, mock_event_bus):
         "/orders",
         json={"user_id": user.id, "items": [{"item_id": item.id, "quantity": 1}]},
     )
-
     order_id = response.json()["id"]
 
-    mock_event_bus.publish.assert_awaited_once()
-    call_args = mock_event_bus.publish.await_args
-    topic, payload = call_args.args
-    assert topic == TOPIC_ORDER_CREATED
-    assert payload["order_id"] == order_id
-    assert payload["items"] == [{"item_id": item.id, "quantity": 1}]
+    row = await db_session.scalar(
+        select(OutboxMessage).where(OutboxMessage.topic == TOPIC_ORDER_CREATED)
+    )
+    assert row is not None
+    envelope = json.loads(row.body)
+    assert envelope["payload"]["order_id"] == order_id
+    assert envelope["payload"]["user_id"] == user.id
+    assert envelope["payload"]["items"] == [{"item_id": item.id, "quantity": 1}]
+    assert row.published_at is None  # relay ещё не отправлял
 
 
-async def test_create_order_with_missing_item_returns_404(client, db_session, mock_event_bus):
+async def test_create_order_with_missing_item_returns_404(client, db_session):
     user = await _create_user(db_session)
     await db_session.commit()
 
@@ -88,10 +99,24 @@ async def test_create_order_with_missing_item_returns_404(client, db_session, mo
     )
 
     assert response.status_code == 404
-    mock_event_bus.publish.assert_not_awaited()  # раз заказ не создан — событие точно не публикуется
+    # заказ не создан — событие в outbox не попало
+    assert await _outbox_count(db_session, TOPIC_ORDER_CREATED) == 0
 
 
-async def test_create_order_rejects_zero_quantity(client, db_session, mock_event_bus):
+async def test_create_order_with_missing_user_returns_404(client, db_session):
+    item = await _create_item(db_session, price=10.0)
+    await db_session.commit()
+
+    response = await client.post(
+        "/orders",
+        json={"user_id": 999999, "items": [{"item_id": item.id, "quantity": 1}]},
+    )
+
+    assert response.status_code == 404
+    assert await _outbox_count(db_session, TOPIC_ORDER_CREATED) == 0
+
+
+async def test_create_order_rejects_zero_quantity(client, db_session):
     user = await _create_user(db_session)
     item = await _create_item(db_session, price=10.0)
     await db_session.commit()

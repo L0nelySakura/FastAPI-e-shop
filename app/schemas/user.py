@@ -9,7 +9,7 @@ class UserCreate(BaseModel):
 
 
 class UserResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)  # позволяет строить схему прямо из ORM-объекта
+    model_config = ConfigDict(from_attributes=True)
 
     id: int
     email: str

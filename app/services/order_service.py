@@ -2,16 +2,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.events.producer import EventBus
+from app.events.outbox import enqueue_event
 from app.events.topics import TOPIC_ORDER_CREATED
-from app.models import Item, Order, OrderItem
+from app.models import Item, Order, OrderItem, User
 from app.schemas.order import OrderCreate
 from app.services.exceptions import NotFoundError
 
 
-async def create_order(db: AsyncSession, bus: EventBus, data: OrderCreate) -> Order:
-    # Собираем все запрошенные item_id и достаём их из БД ОДНИМ запросом,
-    # а не в цикле по одному — та самая N+1 проблема, которую разбирали.
+async def create_order(db: AsyncSession, data: OrderCreate) -> Order:
+    if await db.get(User, data.user_id) is None:
+        raise NotFoundError(f"User {data.user_id} not found")
+
     item_ids = [i.item_id for i in data.items]
     result = await db.execute(select(Item).where(Item.id.in_(item_ids)))
     items_by_id = {item.id: item for item in result.scalars().all()}
@@ -24,8 +25,6 @@ async def create_order(db: AsyncSession, bus: EventBus, data: OrderCreate) -> Or
     total = 0.0
     for entry in data.items:
         item = items_by_id[entry.item_id]
-        # Цена берётся ИЗ БД, а не из запроса клиента — клиент прислал
-        # только item_id и quantity, цену подделать невозможно.
         price = float(item.price)
         total += price * entry.quantity
         order.items.append(
@@ -34,26 +33,26 @@ async def create_order(db: AsyncSession, bus: EventBus, data: OrderCreate) -> Or
     order.total = total
 
     db.add(order)
-    await db.commit()
+    await db.flush()
 
-    # Перечитываем заказ с уже подгруженными items одним запросом
-    # (selectinload), чтобы response_model мог сериализовать items
-    # без дополнительных ленивых походов в БД.
-    result = await db.execute(
-        select(Order).options(selectinload(Order.items)).where(Order.id == order.id)
-    )
-    order = result.scalar_one()
-
-    await bus.publish(
+    enqueue_event(
+        db,
         TOPIC_ORDER_CREATED,
         {
             "order_id": order.id,
             "user_id": order.user_id,
-            "items": [{"item_id": i.item_id, "quantity": i.quantity} for i in order.items],
+            "items": [
+                {"item_id": e.item_id, "quantity": e.quantity} for e in data.items
+            ],
         },
     )
 
-    return order
+    await db.commit()
+
+    result = await db.execute(
+        select(Order).options(selectinload(Order.items)).where(Order.id == order.id)
+    )
+    return result.scalar_one()
 
 
 async def get_order(db: AsyncSession, order_id: int) -> Order:

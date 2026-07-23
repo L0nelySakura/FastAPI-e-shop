@@ -8,6 +8,17 @@ async def test_create_and_get_user(client):
     assert response.json()["email"] == "test@example.com"
 
 
+async def test_duplicate_email_returns_409(client):
+    payload = {"email": "dup@example.com", "name": "First"}
+    first = await client.post("/users", json=payload)
+    assert first.status_code == 201
+
+    # тот же email — вместо голого 500 должен быть осмысленный 409
+    second = await client.post("/users", json={"email": "dup@example.com", "name": "Second"})
+    assert second.status_code == 409
+    assert "already exists" in second.json()["detail"]
+
+
 async def test_get_nonexistent_user_returns_404(client):
     response = await client.get("/users/999999")
     assert response.status_code == 404

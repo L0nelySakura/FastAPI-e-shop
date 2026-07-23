@@ -13,10 +13,6 @@ class OrderItemCreate(BaseModel):
 class OrderCreate(BaseModel):
     user_id: int
     items: list[OrderItemCreate] = Field(min_length=1)
-    # Обрати внимание — тут НЕТ поля total и НЕТ цены товара.
-    # Клиент не может прислать сумму заказа — она всегда считается на
-    # сервере, из актуальных цен в БД. Иначе — прямой путь к тому,
-    # чтобы кто-то подделал запрос и заплатил меньше.
 
 
 class OrderItemResponse(BaseModel):
