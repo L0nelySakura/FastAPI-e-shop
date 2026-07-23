@@ -10,6 +10,7 @@ def register_middleware(app: FastAPI) -> None:
     @app.middleware("http")
     async def log_requests(request: Request, call_next):
         start = time.monotonic()
+        response = None
         try:
             response = await call_next(request)
         finally:
