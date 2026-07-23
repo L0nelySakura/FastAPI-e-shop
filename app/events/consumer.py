@@ -29,10 +29,6 @@ def create_consumer(
     )
 
 
-def add_processed_event(db: AsyncSession, event_id: str, consumer_name: str) -> None:
-    db.add(ProcessedEvent(event_id=event_id, consumer_name=consumer_name))
-
-
 async def try_mark_processed(db: AsyncSession, event_id: str, consumer_name: str) -> bool:
     db.add(ProcessedEvent(event_id=event_id, consumer_name=consumer_name))
     try:
@@ -72,7 +68,11 @@ async def handle_with_retry(
         topic,
         dlq_topic,
     )
-    await dlq_producer.send_and_wait(dlq_topic, value)
+    try:
+        await dlq_producer.send_and_wait(dlq_topic, value)
+    except Exception:
+        logger.exception("Failed to send message to DLQ %s", dlq_topic)
+        raise
 
 
 async def run_worker(

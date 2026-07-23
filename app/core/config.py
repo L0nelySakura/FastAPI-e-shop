@@ -25,13 +25,10 @@ class Settings(BaseSettings):
     kafka_topic_order_processed: str = "order.processed"
 
     # --- App ---
-    app_env: str = "local"
     debug: bool = False
     sql_echo: bool = False
 
     # --- Retention (чистка вспомогательных таблиц) ---
-    # Сколько держать записи об обработанных событиях (защита от повторов при
-    # at-least-once). Должно с запасом покрывать окно возможной переотправки.
     processed_events_retention_days: int = 7
     outbox_retention_days: int = 1
 

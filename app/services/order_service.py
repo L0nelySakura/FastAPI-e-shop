@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -22,10 +24,11 @@ async def create_order(db: AsyncSession, data: OrderCreate) -> Order:
         raise NotFoundError(f"Items not found: {sorted(missing)}")
 
     order = Order(user_id=data.user_id)
-    total = 0.0
+    total = Decimal("0")
     for entry in data.items:
         item = items_by_id[entry.item_id]
-        price = float(item.price)
+
+        price = Decimal(str(item.price))
         total += price * entry.quantity
         order.items.append(
             OrderItem(item_id=item.id, quantity=entry.quantity, price_at_purchase=price)
@@ -48,11 +51,11 @@ async def create_order(db: AsyncSession, data: OrderCreate) -> Order:
     )
 
     await db.commit()
-
-    result = await db.execute(
-        select(Order).options(selectinload(Order.items)).where(Order.id == order.id)
-    )
-    return result.scalar_one()
+    # Возвращаем тот же объект (items уже в памяти) — без тяжёлого повторного
+    # selectinload. Точечно догружаем только server-default created_at, чтобы
+    # сериализация ответа не упёрлась в ленивую подгрузку в async-контексте.
+    await db.refresh(order, attribute_names=["created_at"])
+    return order
 
 
 async def get_order(db: AsyncSession, order_id: int) -> Order:

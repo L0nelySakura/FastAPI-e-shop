@@ -10,7 +10,6 @@ async def create_item(db: AsyncSession, data: ItemCreate) -> Item:
     item = Item(name=data.name, price=data.price, stock=data.stock)
     db.add(item)
     await db.commit()
-    await db.refresh(item)
     return item
 
 

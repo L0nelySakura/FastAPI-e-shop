@@ -5,10 +5,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.events.consumer import add_processed_event
 from app.events.outbox import enqueue_event
 from app.events.topics import TOPIC_ORDER_PROCESSED
-from app.models import Item, Order, OrderStatus
+from app.models import Item, Order, OrderStatus, ProcessedEvent
 
 logger = logging.getLogger(__name__)
 
@@ -25,7 +24,7 @@ async def process_order_created(db: AsyncSession, event: dict) -> None:
     for entry in payload["items"]:
         requested_qty[entry["item_id"]] += entry["quantity"]
 
-    add_processed_event(db, event_id, CONSUMER_NAME)
+    db.add(ProcessedEvent(event_id=event_id, consumer_name=CONSUMER_NAME))
     try:
         await db.flush()
     except IntegrityError:
